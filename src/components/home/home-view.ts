@@ -16,6 +16,9 @@ export class HomeView {
     this.dropzone = new DropzoneComponent();
     this.recentList = new RecentListComponent();
 
+    appEvents.on<File>('app:openFile', (file) => {
+      void this.dropzone.processFile(file);
+    });
     appEvents.on('locale:changed', () => this.render());
 
     this.render();
