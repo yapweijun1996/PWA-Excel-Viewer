@@ -455,8 +455,7 @@ export class SheetJSAdapter {
     this.fileSize = fileSize;
     this.fileType = filename.split('.').pop()?.toUpperCase() || 'FILE';
 
-    // Parse array buffer safely with complete structural metadata
-    this.wb = XLSX.read(buffer, {
+    const options: XLSX.ParsingOptions = {
       type: 'array',
       cellFormula: true,
       cellHTML: false,
@@ -466,7 +465,18 @@ export class SheetJSAdapter {
       bookVBA: true,
       dense: false,
       codepage: 65001,
-    });
+    };
+
+    try {
+      this.wb = XLSX.read(buffer, options);
+    } catch (error) {
+      // SheetJS 0.18.5 requires a literal <a:themeElements> even when DrawingML
+      // uses the default namespace. Only retry that failure without style metadata.
+      if (!(error instanceof Error) || error.message !== 'themeElements not found in theme') {
+        throw error;
+      }
+      this.wb = XLSX.read(buffer, { ...options, cellStyles: false });
+    }
 
     // Extract drawings and media
     this.sheetDrawings = extractDrawingsAndMedia(buffer);

@@ -2,11 +2,56 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import * as XLSX from 'xlsx';
 import { SheetJSAdapter } from '../../src/worker/sheetjs-adapter';
 
+function writeWithDefaultThemeNamespace(wb: XLSX.WorkBook): ArrayBuffer {
+  const options = { type: 'array', bookType: 'xlsx', compression: true } as const;
+  const original = XLSX.write(wb, options);
+  const { Themes } = XLSX.read(original, { cellStyles: true }) as XLSX.WorkBook & {
+    Themes: { raw: string };
+  };
+  // Keep the complete DrawingML theme, changing only its namespace notation.
+  const themeXLSX = Themes.raw.replace('xmlns:a=', 'xmlns=').replace(/(<\/?)a:/g, '$1');
+  const withTheme = { ...options, themeXLSX };
+  return XLSX.write(wb, withTheme);
+}
+
 describe('Format Support & Regression Tests', () => {
   let adapter: SheetJSAdapter;
 
   beforeEach(() => {
     adapter = new SheetJSAdapter();
+  });
+
+  it('opens XLSX exports with a default DrawingML namespace in the theme', () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Reference', 'Amount', 'Total'],
+      ['000042', 12.5, 25],
+    ]);
+    ws.B2.z = '0.00';
+    ws.C2.f = 'B2*2';
+    XLSX.utils.book_append_sheet(wb, ws, 'Orders');
+    const buffer = writeWithDefaultThemeNamespace(wb);
+
+    const summary = adapter.open(buffer, 'export.xlsx', buffer.byteLength);
+    expect(summary.sheets).toMatchObject([{ name: 'Orders', rowCount: 2, colCount: 3, cellCount: 6 }]);
+    const viewport = adapter.getViewport(0, 0, 1, 0, 2);
+    expect(viewport.cells['1,0']?.v).toBe('000042');
+    expect(viewport.cells['1,1']).toMatchObject({ v: 12.5, w: '12.50' });
+    expect(adapter.getCell(0, 1, 2)).toMatchObject({ f: 'B2*2', v: 25 });
+    expect(adapter.search('000042')).toMatchObject([{ address: 'A2' }]);
+  });
+
+  it('rejects a truncated XLSX and can still open a valid workbook afterwards', () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([['Ready']]);
+    XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx', compression: true });
+    const truncated = buffer.slice(0, 64);
+
+    expect(() => adapter.open(truncated, 'broken.xlsx', truncated.byteLength)).toThrow();
+    expect(adapter.getCell(0, 0, 0)).toBeNull();
+    adapter.open(buffer, 'valid.xlsx', buffer.byteLength);
+    expect(adapter.getCell(0, 0, 0)?.v).toBe('Ready');
   });
 
   it('handles ODS format correctly', () => {
